@@ -158,6 +158,72 @@ run(
 )
 ```
 
+## Shorten a failing trace
+
+When `run()` saves a trace for a `StateMismatchError`, it also saves a separate
+ITF containing states 0 through the first mismatch, inclusive. Use
+`error.prefix_artifact_path` with `replay()` and the original selectors to
+reproduce the mismatch without Quint. The full trace is available at
+`error.artifact_path`. An OS error while writing the prefix is available at
+`error.prefix_artifact_error`.
+
+Use `shrink()` to try removing operations from a saved ITF. Pass the same
+driver, selectors and comparison you used for replay. `ShrinkModel.operation`
+maps a recorded `Action` and a dictionary of simulation picks to a deterministic
+expression in the specified Quint module. The picks dictionary is empty for a
+named test. The mapping includes the initializer and uses the recorded inputs
+to select concrete transitions. When simulation chooses a value
+with `oneOf()`, factor the guarded transition into a parameterized action so
+the simulation and the mapping can call it with the chosen value. Keep the
+choice's eligibility check in that action. For example, an action corresponding
+to `nondet job = eligibleJobs.oneOf()` should check `job.in(eligibleJobs)` in
+the current model state. The mapping is responsible for selecting the same
+transition and checking its guards. The shrinker carries original MBT metadata
+into the result because Quint's named-test output contains model states without
+that metadata.
+
+For the example counter with operations recorded in `op`:
+
+```python
+from quint_connect import Action, QuintValue, ShrinkModel, shrink
+
+
+def counter_operation(action: Action, _picks: dict[str, QuintValue]) -> str:
+    if action.name == "Reset":
+        return "init"
+    if action.name == "Add" and action.arguments == {"delta": 1}:
+        return "step"
+    raise ValueError(f"unexpected counter operation: {action}")
+
+
+shrink(
+    "failed.itf.json",
+    "shortened.itf.json",
+    CounterDriver,
+    model=ShrinkModel(
+        "examples/counter.qnt",
+        main="counter",
+        operation=counter_operation,
+        quint="quint",
+    ),
+    action_path=("op",),
+    state_path=("count",),
+)
+```
+
+Quint recomputes the expected states for each candidate, and a fresh driver
+replays it. A candidate must start from the same model state and reproduce the
+first mismatch on the retained final operation and the same observation
+fields. For a record, field paths are compared recursively. Other values are
+compared as a whole field. Every retained operation keeps its original
+arguments and picks.
+
+`shrink()` tries up to `max_attempts` candidates (100 by default) and writes
+the shortest trace it found. If every candidate is rejected, it writes the
+prefix through the original mismatch. The destination must be a new file.
+Pass the result to `replay()` with the same options in an environment with
+Python and the package installed.
+
 ## Read replay diagnostics
 
 Quint Connect logs trace numbers and filenames at `INFO`. At `DEBUG` it also

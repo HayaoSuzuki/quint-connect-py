@@ -1,4 +1,5 @@
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 pub(super) type NodeId = usize;
 pub(super) enum Node {
@@ -18,15 +19,27 @@ pub(super) enum ParseError {
 pub(super) struct Document {
     pub(super) nodes: Vec<Node>,
     pub(super) root: NodeId,
+    #[cfg(feature = "python")]
+    pub(super) ranges: Vec<Range<usize>>,
 }
 
 impl Document {
     pub(super) fn parse(text: &str) -> Result<Self, ParseError> {
+        Self::parse_document(text, false)
+    }
+
+    #[cfg(feature = "python")]
+    pub(super) fn with_offsets(text: &str) -> Result<Self, ParseError> {
+        Self::parse_document(text, true)
+    }
+
+    fn parse_document(text: &str, offsets: bool) -> Result<Self, ParseError> {
         let mut parser = Parser {
             bytes: text.as_bytes(),
             offset: 0,
             nodes: Vec::new(),
             duplicate: false,
+            ranges: offsets.then(Vec::new),
         };
         let root = parser.document().ok_or(ParseError::Syntax)?;
         if parser.duplicate {
@@ -35,6 +48,8 @@ impl Document {
         Ok(Self {
             nodes: parser.nodes,
             root,
+            #[cfg(feature = "python")]
+            ranges: parser.ranges.unwrap_or_default(),
         })
     }
 
@@ -63,8 +78,8 @@ impl Document {
 // Container nesting is kept off the Rust stack. Number tokens are checked
 // lexically so discarded metadata cannot impose a floating-point range limit.
 enum Container {
-    Array(Vec<NodeId>),
-    Object(BTreeMap<String, NodeId>, String),
+    Array(usize, Vec<NodeId>),
+    Object(usize, BTreeMap<String, NodeId>, String),
 }
 
 struct Parser<'a> {
@@ -72,6 +87,7 @@ struct Parser<'a> {
     offset: usize,
     nodes: Vec<Node>,
     duplicate: bool,
+    ranges: Option<Vec<Range<usize>>>,
 }
 
 impl Parser<'_> {
@@ -79,13 +95,14 @@ impl Parser<'_> {
         let mut stack = Vec::new();
         loop {
             self.whitespace();
+            let start = self.offset;
             let node = match self.peek()? {
                 b'[' => {
                     self.offset += 1;
                     if self.consume(b']') {
                         Node::Array(Vec::new())
                     } else {
-                        stack.push(Container::Array(Vec::new()));
+                        stack.push(Container::Array(start, Vec::new()));
                         continue;
                     }
                 }
@@ -94,7 +111,7 @@ impl Parser<'_> {
                     if self.consume(b'}') {
                         Node::Object(BTreeMap::new())
                     } else {
-                        stack.push(Container::Object(BTreeMap::new(), self.key()?));
+                        stack.push(Container::Object(start, BTreeMap::new(), self.key()?));
                         continue;
                     }
                 }
@@ -117,27 +134,27 @@ impl Parser<'_> {
                 }
                 _ => return None,
             };
-            let mut id = self.push(node);
+            let mut id = self.push(start, node);
             while let Some(container) = stack.pop() {
-                let parent = match container {
-                    Container::Array(mut items) => {
+                let (start, parent) = match container {
+                    Container::Array(start, mut items) => {
                         items.push(id);
                         if self.consume(b',') {
-                            stack.push(Container::Array(items));
+                            stack.push(Container::Array(start, items));
                             break;
                         }
-                        self.consume(b']').then_some(Node::Array(items))?
+                        (start, self.consume(b']').then_some(Node::Array(items))?)
                     }
-                    Container::Object(mut fields, key) => {
+                    Container::Object(start, mut fields, key) => {
                         self.duplicate |= fields.insert(key, id).is_some();
                         if self.consume(b',') {
-                            stack.push(Container::Object(fields, self.key()?));
+                            stack.push(Container::Object(start, fields, self.key()?));
                             break;
                         }
-                        self.consume(b'}').then_some(Node::Object(fields))?
+                        (start, self.consume(b'}').then_some(Node::Object(fields))?)
                     }
                 };
-                id = self.push(parent);
+                id = self.push(start, parent);
             }
             if stack.is_empty() {
                 self.whitespace();
@@ -152,9 +169,12 @@ impl Parser<'_> {
         self.consume(b':').then_some(key)
     }
 
-    fn push(&mut self, node: Node) -> NodeId {
+    fn push(&mut self, start: usize, node: Node) -> NodeId {
         let id = self.nodes.len();
         self.nodes.push(node);
+        if let Some(ranges) = &mut self.ranges {
+            ranges.push(start..self.offset);
+        }
         id
     }
 

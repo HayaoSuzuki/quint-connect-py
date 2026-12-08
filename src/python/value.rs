@@ -8,6 +8,39 @@ use pyo3::types::{PyBool, PyBytes, PyDict, PyInt, PyList, PyString, PyTuple};
 use crate::itf::Action;
 use crate::value::Value;
 
+/// Use replay's equality at leaf fields, treating sequences, sets and maps as
+/// whole values. Return deterministic paths for comparing two mismatches.
+pub(super) fn differing_fields(expected: &Value, actual: &Value) -> Vec<Vec<String>> {
+    let mut pending = vec![(Vec::new(), expected, actual)];
+    let mut differences = Vec::new();
+    while let Some((path, expected, actual)) = pending.pop() {
+        if let (Value::Record(expected), Value::Record(actual)) = (expected, actual) {
+            let at = |key: &String| {
+                let mut nested = path.clone();
+                nested.push(key.clone());
+                nested
+            };
+            for (key, value) in expected {
+                if let Some(observed) = actual.get(key) {
+                    pending.push((at(key), value, observed));
+                } else {
+                    differences.push(at(key));
+                }
+            }
+            differences.extend(
+                actual
+                    .keys()
+                    .filter(|key| !expected.contains_key(*key))
+                    .map(at),
+            );
+        } else if expected != actual {
+            differences.push(path);
+        }
+    }
+    differences.sort_unstable();
+    differences
+}
+
 pub(super) struct Types {
     action: Py<PyAny>,
     set: Py<PyAny>,

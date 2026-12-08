@@ -12,8 +12,11 @@
 | `comparison=None` と `StateComparison` | 操作だけの再生では観測を省略し、独自比較の採否や例外でステップの結果を決める。[比較モデル](../../spec/quint_replay_comparison_test.qnt) | 省略時の検証、期待値の変換、独自比較の採否、比較例外の ITF 保存と再生。[Python 再生テスト](../../tests/test_replay.py) · [Python 結合テスト](../../tests/test_quint_integration.py) |
 | `driver_context=` と例外 | トレースごとの開始と終了を対応させ、終了に失敗しても先に確定した失敗を優先する。[寿命モデル](../../spec/quint_driver_lifecycle.qnt) | `__exit__` と呼び出し元での不一致例外の同一性、注記、終了失敗の扱い。[Python 再生テスト](../../tests/test_replay.py) |
 | 作業先と失敗 ITF | 作業先の分離、保存先の排他確保、部分書き込み、コピー・清掃失敗時の優先順位を扱う。[ファイルシステムモデル](../../spec/quint_filesystem.qnt) · [成果物のシナリオ](../../spec/quint_artifact_directory_test.qnt) | 既存成果物の保持、失敗 ITF の再生、ワーカー間の保存先分離。[fixture](../../spec/fixtures/README.md) · [Python 結合テスト](../../tests/test_quint_integration.py) · [xdist テスト](../../tests/test_xdist.py) |
+| `shrink()` | 区間の削除順、候補の採否、棄却結果の再利用、試行上限を定める。[縮小モデル](../../spec/quint_shrink.qnt) · [縮小モデルのシナリオ](../../spec/quint_shrink_test.qnt) | 期待状態の再計算、棄却、非決定的な選択の保持、縮小した ITF のオフライン再生。[Python 縮小テスト](../../tests/test_shrink.py) |
 
 主モデルが照合 fixture にする比較方式は既定の等値比較です。比較モデルは一つのステップに絞り、観測と独自比較の結果を外部入力として扱います。比較とドライバーの終了、成果物保存の組み合わせは Python の結合テストで確認します。Python 例外の型・属性・同一性と、ログや差分の表示は [Python 再生テスト](../../tests/test_replay.py) が担当します。
+
+縮小モデルは、基準の不一致を再現しドライバーの終了に成功した時点から始めます。元のトレースでの位置が操作・引数・選択を識別します。期待状態を再計算した結果とドライバーの照合結果は候補への入力とし、ITF の入出力は Python の結合テストで確認します。区間の探索を変更するときは、[Python 実装](../../python/quint_connect/_shrink.py) と縮小モデルの遷移を照合してください。
 
 ## 設計履歴
 
@@ -40,6 +43,13 @@ python3 tools/export_quint_fixtures.py --check
 ```
 
 `cargo test --lib conformance` は、Quint が生成したスキーマ v2 の各ケースを一つずつ本番の再生処理に渡す。公式 `quint-connect` の参照テストと Python の実機テストには、Quint 0.34.0 が必要となる。
+
+縮小モデルのシナリオと不変条件は次のコマンドで確認できます。
+
+```sh
+quint test spec/quint_shrink_test.qnt --seed=42
+quint run spec/quint_shrink.qnt --invariant=safety --max-steps=45 --max-samples=250 --seed=42
+```
 
 ## 配布物の検証
 

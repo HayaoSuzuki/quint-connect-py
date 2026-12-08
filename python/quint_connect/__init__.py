@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field
 from os import PathLike
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, Required, TypedDict, Unpack, cast, overload
 
 from . import _native
@@ -37,6 +38,7 @@ __all__ = [
     "QuintSet",
     "QuintStage",
     "QuintValue",
+    "ShrinkModel",
     "Simulation",
     "StateComparison",
     "StateMismatchError",
@@ -44,6 +46,7 @@ __all__ = [
     "WorkspaceStage",
     "replay",
     "run",
+    "shrink",
 ]
 
 type FilePath = str | PathLike[str]
@@ -134,6 +137,17 @@ class NamedTests(_ModelConfig):
 
     spec: FilePath
     pattern: str = field(kw_only=True)
+
+
+@dataclass(frozen=True, slots=True)
+class ShrinkModel:
+    """Map each operation and its recorded picks to a deterministic Quint action."""
+
+    spec: FilePath
+    main: str = field(kw_only=True)
+    operation: Callable[[Action, dict[str, QuintValue]], str] = field(kw_only=True)
+    quint: FilePath = field(kw_only=True)
+    backend: Backend = field(default=Backend.RUST, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -395,3 +409,39 @@ def run(  # noqa: PLR0913 - The documented options are keyword-only.
     }
     options = _replay_options(action_path, state_path, comparison)
     _native.run(request, _context_factory(driver_factory, driver_context), options)
+
+
+def shrink(  # noqa: PLR0913 - The documented options are keyword-only.
+    trace: FilePath,
+    destination: FilePath,
+    driver_factory: _DriverFactory[Driver] | None = None,
+    *,
+    model: ShrinkModel,
+    driver_context: _DriverContextFactory[Driver] | None = None,
+    action_path: Sequence[str] = (),
+    state_path: Sequence[str] = (),
+    comparison: StateComparison = _DEFAULT_COMPARISON,
+    max_attempts: int = 100,
+) -> None:
+    """Write a shortened failing trace to a new ITF file.
+
+    Keep initialization and the first mismatching operation. Recompute states
+    in Quint after deleting intermediate operations, then replay each candidate
+    with a fresh driver. The source trace must reproduce a state mismatch.
+    """
+    from ._shrink import shrink_trace  # noqa: PLC0415 - The shrinker uses this API.
+
+    context = _context_factory(driver_factory, driver_context)
+    options = _replay_options(action_path, state_path, comparison)
+
+    def check(path: Path) -> None:
+        _native.replay([path], context, options)
+
+    shrink_trace(
+        Path(trace),
+        Path(destination),
+        model=model,
+        action_path=tuple(options["action_path"]),
+        check=check,
+        max_attempts=max_attempts,
+    )
