@@ -27,7 +27,7 @@ Issues = "https://github.com/HayaoSuzuki/quint-connect-py/issues"
 [dependency-groups]
 test = ["pytest>=9", "pytest-xdist", "hypothesis"]
 lint = ["ruff", "ty"]
-release = ["pydantic>=2,<3", "pypi-attestations==0.0.31", "twine==6.2.0"]
+release = ["pydantic>=2,<3", "pypi-attestations==0.0.32", "twine==7.0.0"]
 
 [tool.uv]
 # Editable wheels also depend on native sources and the public Python types.
