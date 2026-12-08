@@ -127,7 +127,7 @@ run(
 )
 ```
 
-Quint Connect supports the Rust and TypeScript backends of Quint 0.34.0.
+Quint Connect supports the Rust and TypeScript backends of Quint 0.35.0.
 To generate traces from a named test, pass
 `NamedTest("counter.qnt", test="roundTripTest")` and set `action_path` to the
 field path where the model records the operation. `StateMismatchError` and
@@ -236,36 +236,6 @@ A state mismatch includes a unified diff in the exception message and the
 The structured attributes also work with custom comparison rules that reject
 two identically displayed values.
 
-## Upgrade from 0.1
-
-In 0.2, use `backend=Backend.RUST` in place of `backend="rust"`, and
-`backend=Backend.TYPESCRIPT` for the TypeScript evaluator. For code that
-branches on an exception's stage, compare it with the corresponding enum
-member, such as `DriverStage.APPLY`. Use `stage.value` to log the string.
-
-If your driver factory uses an outer `ExitStack` to close a harness, move
-that ownership into a [driver context](#write-a-driver). Pass the context
-factory as `driver_context` to `run()` or `replay()`. Each trace gets its own
-harness and closes it before the next one opens.
-
-```python
-from quint_connect import Backend, Simulation, run
-
-run(
-    Simulation("counter.qnt", n_traces=10),
-    driver_context=driver_context,
-    quint="quint",
-    backend=Backend.RUST,
-    artifact_dir="_build/quint-connect",
-    action_path=("op",),
-    state_path=("count",),
-)
-```
-
-On a driver failure during generated replay, read `DriverError.artifact_path`
-and `DriverError.seed` to reproduce the failure. The original Python exception
-is available as `__cause__`.
-
 ## Run from pytest
 
 Call `run()` or `replay()` inside a test function. The calls work with
@@ -273,21 +243,141 @@ Call `run()` or `replay()` inside a test function. The calls work with
 directory, and several workers can read the same saved trace. If drivers write
 to a database or files, have the factory allocate separate resources as needed.
 
-With Hypothesis, use `@given` to pick an integer between 0 and `2**64 - 1`,
-inclusive, and pass it to `run()` as the `seed`. Hypothesis shrinks the seed.
+### Explore seeds and shrink traces with Hypothesis
+
+Install the Hypothesis extra and pytest.
+
+```sh
+uv add --group dev 'quint-connect-py[hypothesis]' pytest
+```
+
+Pass `quint_connect.hypothesis.traces()` to `@given`. The strategy draws
+a seed and decides which operations to keep. It always keeps initialization.
+For a subsequence with gaps, Quint re-evaluates the retained operations using
+`ShrinkModel.operation` to preserve their arguments and nondeterministic picks.
+Candidates with disabled operations are discarded. For a prefix, the original
+expected states already apply.
+
+Use the `counter_operation` mapping defined in the
+[trace shortening example](#shorten-a-failing-trace).
 
 ```python
-from hypothesis import given, strategies as st
-from quint_connect import Simulation, run
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from hypothesis import HealthCheck, given, settings, strategies as st
+from quint_connect import ShrinkModel, replay
+from quint_connect.hypothesis import Trace, traces
+
+counter_model = ShrinkModel(
+    "examples/counter.qnt",
+    main="counter",
+    operation=counter_operation,
+    quint="quint",
+)
 
 
-@given(seed=st.integers(min_value=0, max_value=2**64 - 1))
-def test_counter_follows_model(seed: int) -> None:
-    run(
-        Simulation("examples/counter.qnt", max_steps=2),
+@settings(
+    max_examples=20,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+@given(
+    trace=traces(
+        counter_model,
+        max_steps=20,
+        seeds=st.integers(min_value=0, max_value=1023),
+        action_path=("op",),
+    ),
+)
+def test_counter_trace(trace: Trace) -> None:
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "counter.itf.json"
+        path.write_bytes(trace.itf)
+        replay(path, CounterDriver, action_path=("op",), state_path=("count",))
+```
+
+Omit `seeds` to explore the full unsigned 64-bit range. You can draw other
+inputs alongside the trace with `@given`. Keep the Quint version, model, and
+driver behavior stable across examples so Hypothesis can rerun its choices.
+The settings in the example account for Quint subprocesses during generation
+and set the number of generated examples.
+
+The failure report shows the simulation seed and the retained operation
+indices. The seed identifies the original simulation, and the indices
+identify the subsequence. Hypothesis uses the test result to shrink both.
+Set `print_blob=True` in `@settings` to get a `@reproduce_failure` decorator
+when the test fails. To save the resulting ITF for offline replay, reproduce
+that example and write `trace.itf` to a fixture file.
+
+### Generate and shrink simulation inputs directly
+
+To explore simulation inputs with `run()`, add the test dependencies to your uv project.
+
+```sh
+uv add --group dev pytest hypothesis
+```
+
+Use `st.integers()` to generate a Quint seed and a step limit. Hypothesis can
+shrink both inputs. The step limit varies the length of this deterministic
+counter example. In a model with nondeterministic actions, the seed also
+varies the choices Quint makes.
+
+```python
+from hypothesis import given, settings, strategies as st
+from quint_connect import Backend, Simulation, StateMismatchError, run
+
+
+@settings(deadline=None)
+@given(
+    seed=st.integers(min_value=0, max_value=2**64 - 1),
+    max_steps=st.integers(min_value=1, max_value=20),
+)
+def test_counter_follows_model(seed: int, max_steps: int) -> None:
+    try:
+        run(
+            Simulation("examples/counter.qnt", max_steps=max_steps),
+            CounterDriver,
+            quint="quint",
+            backend=Backend.RUST,
+            seed=seed,
+            action_path=("op",),
+            state_path=("count",),
+            artifact_dir="_build/quint-connect",
+        )
+    except StateMismatchError as error:
+        trace = error.prefix_artifact_path or error.artifact_path
+        if trace is not None:
+            error.add_note(f"Saved ITF for shrink(): {trace}")
+        raise
+```
+
+Save the test alongside your driver and run it with `uv run pytest`.
+Each example starts a Quint process, so the test disables Hypothesis's
+per-example deadline. The failure report shows the reduced `seed` and
+`max_steps` and, when the run saves an ITF, the note gives its path.
+Use the reported inputs with the same model, Quint version, and evaluator to
+regenerate the trace.
+
+### Shrink the operations in a saved trace
+
+Pass the ITF path from the final Hypothesis failure report as the first
+argument of the [`shrink()` example](#shorten-a-failing-trace). Use an existing
+output directory and a new destination filename. Keep the same
+driver, selectors, and comparison. Call `shrink()` outside the `@given` test
+so candidate replays run only for the failure you choose to investigate.
+
+Save the shortened ITF as `tests/fixtures/counter-regression.itf.json`. After
+fixing the implementation, replay that fixture in a regression test.
+
+```python
+from quint_connect import replay
+
+
+def test_counter_regression() -> None:
+    replay(
+        "tests/fixtures/counter-regression.itf.json",
         CounterDriver,
-        quint="quint",
-        seed=seed,
         action_path=("op",),
         state_path=("count",),
     )

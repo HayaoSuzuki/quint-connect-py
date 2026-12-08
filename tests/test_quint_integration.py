@@ -48,7 +48,7 @@ class Counter:
 def quint_executable() -> str:
     path = which("quint")
     if path is None:
-        pytest.skip("requires Quint 0.34.0 on PATH")
+        pytest.skip("requires Quint 0.35.0 on PATH")
     return path
 
 

@@ -350,10 +350,28 @@ fn run(
     result.map_err(|failure| error::from_run(py, *failure))
 }
 
+#[pyfunction]
+fn simulate(py: Python<'_>, request: RunRequest) -> PyResult<Bound<'_, PyBytes>> {
+    let request = Request::try_from(request)?;
+    let mut environment = LocalEnvironment::new(
+        || -> PyResult<PythonDriver> {
+            Err(pyo3::exceptions::PyRuntimeError::new_err(
+                "simulation capture cannot create a driver",
+            ))
+        },
+        None,
+    );
+    let result = py.detach(move || crate::runner::simulate(&request, &mut environment));
+    result
+        .map(|trace| PyBytes::new(py, &trace))
+        .map_err(|failure| error::from_run(py, *failure))
+}
+
 #[pymodule(name = "_native")]
 fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(replay, module)?)?;
     module.add_function(wrap_pyfunction!(run, module)?)?;
+    module.add_function(wrap_pyfunction!(simulate, module)?)?;
     module.add_function(wrap_pyfunction!(trace_prefix, module)?)?;
     module.add_function(wrap_pyfunction!(trace_operations, module)?)?;
     module.add_function(wrap_pyfunction!(prepare_candidate, module)?)?;

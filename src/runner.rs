@@ -162,6 +162,44 @@ pub fn run<E: RunEnvironment>(
     selection: &Selection,
     environment: &mut E,
 ) -> Result<(), Box<RunError<DriverErrorOf<E>>>> {
+    let mut result = run_local(request, selection, environment, |files, environment| {
+        replay(files, selection, environment)
+    });
+    if let Err(error) = &mut result {
+        error.prefix_artifact = save_mismatch_prefix(error);
+    }
+    result
+}
+
+#[cfg(feature = "python")]
+pub fn simulate<E: RunEnvironment>(
+    request: &Request,
+    environment: &mut E,
+) -> Result<Vec<u8>, Box<RunError<DriverErrorOf<E>>>> {
+    run_local(
+        request,
+        &Selection::default(),
+        environment,
+        |files, environment| {
+            let trace = files.first().ok_or(ReplayError::NoInput)?;
+            environment
+                .read(trace)
+                .map_err(|cause| ReplayError::InvalidTrace {
+                    trace: trace.clone(),
+                    step: None,
+                    cause: crate::replay::TraceCause::Read(cause),
+                })
+        },
+    )
+}
+
+#[cfg(feature = "python")]
+fn run_local<E: RunEnvironment, T>(
+    request: &Request,
+    selection: &Selection,
+    environment: &mut E,
+    consume: impl FnOnce(&[TraceFile], &mut E) -> Result<T, ReplayError<DriverErrorOf<E>>>,
+) -> Result<T, Box<RunError<DriverErrorOf<E>>>> {
     let caller = std::env::current_dir()
         .map_err(|cause| RunError::new(None, Failure::CurrentDirectory(cause)))?;
     let drawn_seed = match request.seed {
@@ -170,18 +208,15 @@ pub fn run<E: RunEnvironment>(
             getrandom::u64().map_err(|cause| RunError::new(None, Failure::RandomSeed(cause)))?
         }
     };
-    let mut result = run_from(
+    run_from_with(
         request,
         selection,
         &caller,
         std::env::var_os("PATH").as_deref(),
         drawn_seed,
         environment,
-    );
-    if let Err(error) = &mut result {
-        error.prefix_artifact = save_mismatch_prefix(error);
-    }
-    result
+        consume,
+    )
 }
 
 #[cfg(feature = "python")]
@@ -203,6 +238,7 @@ fn save_mismatch_prefix<E>(result: &RunError<E>) -> Option<io::Result<PathBuf>> 
     )
 }
 
+#[cfg(test)]
 pub fn run_from<E: RunEnvironment>(
     request: &Request,
     selection: &Selection,
@@ -211,6 +247,26 @@ pub fn run_from<E: RunEnvironment>(
     drawn_seed: u64,
     environment: &mut E,
 ) -> Result<(), Box<RunError<DriverErrorOf<E>>>> {
+    run_from_with(
+        request,
+        selection,
+        caller,
+        paths,
+        drawn_seed,
+        environment,
+        |files, environment| replay(files, selection, environment),
+    )
+}
+
+fn run_from_with<E: RunEnvironment, T>(
+    request: &Request,
+    selection: &Selection,
+    caller: &Path,
+    paths: Option<&OsStr>,
+    drawn_seed: u64,
+    environment: &mut E,
+    consume: impl FnOnce(&[TraceFile], &mut E) -> Result<T, ReplayError<DriverErrorOf<E>>>,
+) -> Result<T, Box<RunError<DriverErrorOf<E>>>> {
     let mut plan = cli::plan(request, selection, caller, drawn_seed)
         .map_err(|error| RunError::new(None, Failure::Request(error)))?;
     let seed = Some(plan.seed);
@@ -226,7 +282,9 @@ pub fn run_from<E: RunEnvironment>(
         .map_err(|error| RunError::new(seed, Failure::Reserve(error)))?;
     environment.run_event(RunEvent::Reserved(&workspace));
 
-    let mut result = run_in(&plan, &workspace, selection, environment);
+    let mut result = generate_in(&plan, &workspace, environment).and_then(|files| {
+        consume(&files, environment).map_err(|error| RunError::new(seed, Failure::Replay(error)))
+    });
     if let Err(error) = &mut result {
         if matches!(error.cleanup, Some(Cleanup::Deferred { .. })) {
             return result;
@@ -241,19 +299,18 @@ pub fn run_from<E: RunEnvironment>(
     environment.run_event(RunEvent::CleanupAttempted(&cleanup));
     if let Err(cause) = cleanup {
         match &mut result {
-            Ok(()) => return Err(RunError::new(seed, Failure::Cleanup { workspace, cause })),
+            Ok(_) => return Err(RunError::new(seed, Failure::Cleanup { workspace, cause })),
             Err(error) => error.cleanup = Some(Cleanup::Failed(cause)),
         }
     }
     result
 }
 
-fn run_in<E: RunEnvironment>(
+fn generate_in<E: RunEnvironment>(
     plan: &Plan,
     workspace: &Path,
-    selection: &Selection,
     environment: &mut E,
-) -> Result<(), Box<RunError<DriverErrorOf<E>>>> {
+) -> Result<Vec<TraceFile>, Box<RunError<DriverErrorOf<E>>>> {
     let failure = |kind| RunError::new(Some(plan.seed), kind);
     let mut child = environment
         .spawn(plan, workspace)
@@ -323,7 +380,7 @@ fn run_in<E: RunEnvironment>(
             produced: traces.len(),
         }));
     }
-    replay(&traces, selection, environment).map_err(|error| failure(Failure::Replay(error)))
+    Ok(traces)
 }
 
 fn save_evidence<E: RunEnvironment>(

@@ -3,7 +3,7 @@ set -euo pipefail
 
 npm ci --prefix spec --ignore-scripts --no-audit --no-fund
 quint_home="$RUNNER_TEMP/quint"
-# Quint 0.34.0 uses evaluator v0.8.0 and downloads it on first use.
+# Quint 0.35.0 uses evaluator v0.8.0 and downloads it on first use.
 evaluator_dir="$quint_home/rust-evaluator-v0.8.0"
 asset="quint_evaluator-x86_64-unknown-linux-gnu.tar.gz"
 archive="$RUNNER_TEMP/$asset"

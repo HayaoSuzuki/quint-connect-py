@@ -34,7 +34,7 @@ impl Driver for Counter {
     max_samples = 1,
     seed = "0x2a"
 )]
-#[ignore = "requires Quint 0.34.0 on PATH"]
+#[ignore = "requires Quint 0.35.0 on PATH"]
 fn official_simulation_replays_the_counter() -> impl Driver {
     Counter::default()
 }
@@ -45,7 +45,7 @@ fn official_simulation_replays_the_counter() -> impl Driver {
     max_samples = 1,
     seed = "0x2a"
 )]
-#[ignore = "requires Quint 0.34.0 on PATH"]
+#[ignore = "requires Quint 0.35.0 on PATH"]
 fn official_named_test_replays_the_counter() -> impl Driver {
     Counter::default()
 }

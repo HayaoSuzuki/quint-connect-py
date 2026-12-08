@@ -375,6 +375,18 @@ def run(  # noqa: PLR0913 - The documented options are keyword-only.
     artifact_dir: FilePath | None = None,
 ) -> None:
     """Generate Quint traces and replay each with its own driver lifetime."""
+    request = _run_request(config, quint, seed, backend, artifact_dir)
+    options = _replay_options(action_path, state_path, comparison)
+    _native.run(request, _context_factory(driver_factory, driver_context), options)
+
+
+def _run_request(
+    config: Simulation | NamedTest | NamedTests,
+    quint: FilePath,
+    seed: int | None,
+    backend: Backend | None,
+    artifact_dir: FilePath | None = None,
+) -> _RunRequest:
     seed = _unsigned("seed", seed)
     if backend is not None and not isinstance(backend, Backend):
         message = "backend must be a Backend member"
@@ -397,7 +409,7 @@ def run(  # noqa: PLR0913 - The documented options are keyword-only.
     else:
         message = "config must be Simulation, NamedTest, or NamedTests"
         raise TypeError(message)
-    request: _RunRequest = {
+    return {
         "spec": config.spec,
         "quint": quint,
         "main": config.main,
@@ -407,8 +419,6 @@ def run(  # noqa: PLR0913 - The documented options are keyword-only.
         "backend": None if backend is None else backend.value,
         "artifact_dir": artifact_dir,
     }
-    options = _replay_options(action_path, state_path, comparison)
-    _native.run(request, _context_factory(driver_factory, driver_context), options)
 
 
 def shrink(  # noqa: PLR0913 - The documented options are keyword-only.

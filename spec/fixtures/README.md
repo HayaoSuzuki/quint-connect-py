@@ -8,7 +8,7 @@ file contents after all calls finish. It updates the fixture file if the
 TypeScript and Rust evaluators produce identical JSON.
 
 From the repository root, run the following commands with Python 3.10 or later
-and Quint 0.34.0. The first command generates the JSON. The second checks that
+and Quint 0.35.0. The first command generates the JSON. The second checks that
 both evaluators agree with each other and with the checked-in file.
 
 ```sh
