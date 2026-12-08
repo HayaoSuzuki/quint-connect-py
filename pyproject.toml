@@ -17,6 +17,9 @@ classifiers = [
     "Programming Language :: Rust",
 ]
 
+[project.optional-dependencies]
+hypothesis = ["hypothesis>=6.170"]
+
 [project.urls]
 Repository = "https://github.com/HayaoSuzuki/quint-connect-py"
 Issues = "https://github.com/HayaoSuzuki/quint-connect-py/issues"

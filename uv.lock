@@ -729,6 +729,11 @@ name = "quint-connect-py"
 version = "0.3.0"
 source = { editable = "." }
 
+[package.optional-dependencies]
+hypothesis = [
+    { name = "hypothesis" },
+]
+
 [package.dev-dependencies]
 lint = [
     { name = "ruff" },
@@ -746,6 +751,8 @@ test = [
 ]
 
 [package.metadata]
+requires-dist = [{ name = "hypothesis", marker = "extra == 'hypothesis'", specifier = ">=6.170" }]
+provides-extras = ["hypothesis"]
 
 [package.metadata.requires-dev]
 lint = [

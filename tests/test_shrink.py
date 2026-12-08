@@ -6,6 +6,8 @@ from shutil import which
 from typing import override
 
 import pytest
+from hypothesis import HealthCheck, find, settings
+from hypothesis import strategies as st
 from quint_connect import (
     Action,
     Backend,
@@ -19,6 +21,7 @@ from quint_connect import (
     run,
     shrink,
 )
+from quint_connect.hypothesis import Trace, traces
 
 MODEL = Path(__file__).parent / "fixtures" / "shrinking.qnt"
 MAIN = "shrink::queue"
@@ -328,3 +331,41 @@ def test_shrink_rejects_mismatch_on_a_different_observation_field(
     )
 
     assert destination.read_bytes() == source.read_bytes()
+
+
+def test_hypothesis_shrinks_seed_and_recomputes_a_subsequence(tmp_path: Path) -> None:
+    target = tmp_path / "trace.itf.json"
+    strategy = traces(
+        model(),
+        max_steps=4,
+        seeds=st.integers(min_value=0, max_value=3),
+        action_path=TAGGED,
+    )
+
+    def fails_at_finish(trace: Trace) -> bool:
+        target.write_bytes(trace.itf)
+        try:
+            replay(target, BrokenQueue, action_path=TAGGED, state_path=("done",))
+        except StateMismatchError as error:
+            return error.action.name == "Finish"
+        return False
+
+    result = find(
+        strategy,
+        fails_at_finish,
+        settings=settings(
+            database=None,
+            deadline=None,
+            derandomize=True,
+            max_examples=40,
+            suppress_health_check=[HealthCheck.too_slow],
+        ),
+    )
+
+    assert result.seed == 0
+    assert result.retained_indices == (0, 1, 3)
+    target.write_bytes(result.itf)
+    with pytest.raises(StateMismatchError) as caught:
+        replay(target, BrokenQueue, action_path=TAGGED, state_path=("done",))
+    assert caught.value.step_index == 2
+    assert caught.value.expected == 9

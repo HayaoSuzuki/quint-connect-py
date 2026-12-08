@@ -243,9 +243,76 @@ Call `run()` or `replay()` inside a test function. The calls work with
 directory, and several workers can read the same saved trace. If drivers write
 to a database or files, have the factory allocate separate resources as needed.
 
-### Generate and shrink inputs with Hypothesis
+### Explore seeds and shrink traces with Hypothesis
 
-Add the test dependencies to your uv project.
+Install the Hypothesis extra and pytest.
+
+```sh
+uv add --group dev 'quint-connect-py[hypothesis]' pytest
+```
+
+Pass `quint_connect.hypothesis.traces()` to `@given`. The strategy draws
+a seed and decides which operations to keep. It always keeps initialization.
+For a subsequence with gaps, Quint re-evaluates the retained operations using
+`ShrinkModel.operation` to preserve their arguments and nondeterministic picks.
+Candidates with disabled operations are discarded. For a prefix, the original
+expected states already apply.
+
+Use the `counter_operation` mapping defined in the
+[trace shortening example](#shorten-a-failing-trace).
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from hypothesis import HealthCheck, given, settings, strategies as st
+from quint_connect import ShrinkModel, replay
+from quint_connect.hypothesis import Trace, traces
+
+counter_model = ShrinkModel(
+    "examples/counter.qnt",
+    main="counter",
+    operation=counter_operation,
+    quint="quint",
+)
+
+
+@settings(
+    max_examples=20,
+    deadline=None,
+    suppress_health_check=[HealthCheck.too_slow],
+)
+@given(
+    trace=traces(
+        counter_model,
+        max_steps=20,
+        seeds=st.integers(min_value=0, max_value=1023),
+        action_path=("op",),
+    ),
+)
+def test_counter_trace(trace: Trace) -> None:
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "counter.itf.json"
+        path.write_bytes(trace.itf)
+        replay(path, CounterDriver, action_path=("op",), state_path=("count",))
+```
+
+Omit `seeds` to explore the full unsigned 64-bit range. You can draw other
+inputs alongside the trace with `@given`. Keep the Quint version, model, and
+driver behavior stable across examples so Hypothesis can rerun its choices.
+The settings in the example account for Quint subprocesses during generation
+and set the number of generated examples.
+
+The failure report shows the simulation seed and the retained operation
+indices. The seed identifies the original simulation, and the indices
+identify the subsequence. Hypothesis uses the test result to shrink both.
+Set `print_blob=True` in `@settings` to get a `@reproduce_failure` decorator
+when the test fails. To save the resulting ITF for offline replay, reproduce
+that example and write `trace.itf` to a fixture file.
+
+### Generate and shrink simulation inputs directly
+
+To explore simulation inputs with `run()`, add the test dependencies to your uv project.
 
 ```sh
 uv add --group dev pytest hypothesis
