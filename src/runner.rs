@@ -12,7 +12,7 @@ use crate::replay::{Driver, ReplayEnvironment, ReplayError, TraceFile, replay};
 #[cfg(feature = "python")]
 use self::process::RunningChild;
 #[cfg(feature = "python")]
-use crate::replay::LocalEnvironment;
+use crate::replay::{LocalEnvironment, TraceProblem};
 
 pub type DriverErrorOf<E> = <<E as ReplayEnvironment>::Driver as Driver>::Error;
 
@@ -21,6 +21,8 @@ pub struct RunError<E> {
     pub seed: Option<u64>,
     pub failure: Failure<E>,
     pub artifact: Option<Result<PathBuf, ArtifactError>>,
+    #[cfg(feature = "python")]
+    pub prefix_artifact: Option<io::Result<PathBuf>>,
     pub cleanup: Option<Cleanup>,
 }
 
@@ -147,6 +149,8 @@ impl<E> RunError<E> {
             seed,
             failure,
             artifact: None,
+            #[cfg(feature = "python")]
+            prefix_artifact: None,
             cleanup: None,
         })
     }
@@ -166,13 +170,36 @@ pub fn run<E: RunEnvironment>(
             getrandom::u64().map_err(|cause| RunError::new(None, Failure::RandomSeed(cause)))?
         }
     };
-    run_from(
+    let mut result = run_from(
         request,
         selection,
         &caller,
         std::env::var_os("PATH").as_deref(),
         drawn_seed,
         environment,
+    );
+    if let Err(error) = &mut result {
+        error.prefix_artifact = save_mismatch_prefix(error);
+    }
+    result
+}
+
+#[cfg(feature = "python")]
+fn save_mismatch_prefix<E>(result: &RunError<E>) -> Option<io::Result<PathBuf>> {
+    let Failure::Replay(ReplayError::FailedTrace(trace)) = &result.failure else {
+        return None;
+    };
+    let TraceProblem::Mismatch { detail, .. } = &trace.problem else {
+        return None;
+    };
+    let Some(Ok(path)) = &result.artifact else {
+        return None;
+    };
+    let directory = path.parent()?;
+    Some(
+        crate::itf::trace_prefix(&trace.bytes, detail.step_index)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid mismatch trace"))
+            .and_then(|bytes| publish_artifact(directory, OsStr::new("prefix.itf.json"), &bytes)),
     )
 }
 
@@ -381,15 +408,7 @@ impl<D: Driver, F: FnMut() -> Result<D, D::Error>> RunEnvironment for LocalEnvir
     }
 
     fn publish(&mut self, directory: &Path, name: &OsStr, bytes: &[u8]) -> io::Result<PathBuf> {
-        use std::io::Write;
-        let result = (|| {
-            let mut staged = tempfile::NamedTempFile::new_in(directory)?;
-            staged.write_all(bytes)?;
-            staged.flush()?;
-            let destination = directory.join(name);
-            staged.persist(&destination).map_err(|error| error.error)?;
-            Ok(destination)
-        })();
+        let result = publish_artifact(directory, name, bytes);
         if result.is_err() {
             let _ = std::fs::remove_dir(directory);
         }
@@ -399,4 +418,16 @@ impl<D: Driver, F: FnMut() -> Result<D, D::Error>> RunEnvironment for LocalEnvir
     fn cleanup(&mut self, workspace: &Path) -> io::Result<()> {
         std::fs::remove_dir_all(workspace)
     }
+}
+
+#[cfg(feature = "python")]
+fn publish_artifact(directory: &Path, name: &OsStr, bytes: &[u8]) -> io::Result<PathBuf> {
+    use std::io::Write;
+
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    staged.write_all(bytes)?;
+    staged.flush()?;
+    let destination = directory.join(name);
+    staged.persist(&destination).map_err(|error| error.error)?;
+    Ok(destination)
 }

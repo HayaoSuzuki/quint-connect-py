@@ -85,6 +85,130 @@ const ACTION: &str = "mbt::actionTaken";
 const PICKS: &str = "mbt::nondetPicks";
 type Fields = BTreeMap<String, NodeId>;
 
+/// Preserve the original JSON bytes except for the states after the mismatch.
+#[cfg(feature = "python")]
+pub fn trace_prefix(bytes: &[u8], last_step: usize) -> Option<Vec<u8>> {
+    let (doc, history) = states_document(bytes)?;
+    let last = *doc.array(history)?.get(last_step)?;
+    let closing_bracket = doc.ranges[history].end - 1;
+    let cutoff = doc.ranges[last].end;
+    Some([&bytes[..cutoff], &bytes[closing_bracket..]].concat())
+}
+
+#[cfg(feature = "python")]
+fn states_document(bytes: &[u8]) -> Option<(Document, NodeId)> {
+    let doc = Document::with_offsets(std::str::from_utf8(bytes).ok()?).ok()?;
+    let states = *doc.object(doc.root)?.get("states")?;
+    Some((doc, states))
+}
+
+#[cfg(feature = "python")]
+fn initial_state(bytes: &[u8]) -> Option<Value> {
+    let doc = Document::parse(std::str::from_utf8(bytes).ok()?).ok()?;
+    let states = *doc.object(doc.root)?.get("states")?;
+    let id = *doc.array(states)?.first()?;
+    expected_value(&doc, id, doc.object(id)?, &[])
+}
+
+#[cfg(feature = "python")]
+pub fn prepare_candidate(
+    source: &[u8],
+    candidate: &[u8],
+    retained: &[usize],
+    selection: &Selection,
+) -> Option<Vec<u8>> {
+    let candidate = restore_mbt(source, candidate, retained)?;
+    let same_initial = initial_state(source)
+        .zip(initial_state(&candidate))
+        .is_some_and(|(source, candidate)| source == candidate);
+    if !same_initial {
+        return None;
+    }
+    let original = decode_trace(source, selection).ok()?;
+    let evaluated = decode_trace(&candidate, selection).ok()?;
+    evaluated
+        .iter()
+        .zip(retained)
+        .all(|(step, &index)| {
+            original
+                .get(index)
+                .is_some_and(|original| step.action == original.action)
+        })
+        .then_some(candidate)
+}
+
+#[cfg(feature = "python")]
+pub fn recorded_picks(bytes: &[u8]) -> Option<Vec<Value>> {
+    let (doc, states) = states_document(bytes)?;
+    doc.array(states)?
+        .iter()
+        .map(|&id| {
+            let state = doc.object(id)?;
+            let picks = state.get(PICKS).map(|&id| record(&doc, id));
+            let picks = match picks {
+                Some(fields) => Some(fields?),
+                None => None,
+            };
+            decode_arguments(&doc, picks).map(Value::Record)
+        })
+        .collect()
+}
+
+/// Named tests emit model states without simulation metadata. Carry only the
+/// prescribed operation and its picks over to the newly evaluated states.
+#[cfg(feature = "python")]
+fn restore_mbt(source: &[u8], candidate: &[u8], retained: &[usize]) -> Option<Vec<u8>> {
+    let (source_doc, source_states) = states_document(source)?;
+    let (candidate_doc, candidate_states) = states_document(candidate)?;
+    let source_states = source_doc.array(source_states)?;
+    let candidate_states = candidate_doc.array(candidate_states)?;
+    if candidate_states.len() != retained.len() {
+        return None;
+    }
+    let mut insertions = Vec::new();
+    let mut declarations = std::collections::BTreeSet::new();
+    for (&state, &original) in candidate_states.iter().zip(retained) {
+        let fields = candidate_doc.object(state)?;
+        let original = source_doc.object(*source_states.get(original)?)?;
+        let mut additions = Vec::new();
+        for key in [ACTION, PICKS] {
+            if let Some(&value) = original.get(key) {
+                if !fields.is_empty() || !additions.is_empty() {
+                    additions.push(b',');
+                }
+                additions.extend_from_slice(format!("\"{key}\":").as_bytes());
+                additions.extend_from_slice(&source[source_doc.ranges[value].clone()]);
+                declarations.insert(key);
+            }
+        }
+        if !additions.is_empty() {
+            insertions.push((candidate_doc.ranges[state].end - 1, additions));
+        }
+    }
+    let vars_id = *candidate_doc.object(candidate_doc.root)?.get("vars")?;
+    let vars = candidate_doc.array(vars_id)?;
+    let mut new_vars = Vec::new();
+    for key in declarations {
+        if !vars.iter().any(|&id| candidate_doc.text(id) == Some(key)) {
+            if !vars.is_empty() || !new_vars.is_empty() {
+                new_vars.push(b',');
+            }
+            new_vars.extend_from_slice(format!("\"{key}\"").as_bytes());
+        }
+    }
+    insertions.push((candidate_doc.ranges[vars_id].end - 1, new_vars));
+    insertions.sort_unstable_by_key(|(offset, _)| *offset);
+    let mut output = Vec::with_capacity(candidate.len());
+    let mut start = 0;
+    for (offset, bytes) in insertions {
+        output.extend_from_slice(&candidate[start..offset]);
+        output.extend_from_slice(&bytes);
+        start = offset;
+    }
+    output.extend_from_slice(&candidate[start..]);
+    Some(output)
+}
+
 fn decode_step(
     doc: &Document,
     id: NodeId,
@@ -97,18 +221,7 @@ fn decode_step(
     }
     let (name, members) =
         operation(doc, id, fields, &selection.action_path).ok_or("invalid operation")?;
-    let mut arguments = BTreeMap::new();
-    for (key, &id) in members.into_iter().flatten() {
-        let inner = match tagged(doc, id) {
-            Some(("None", payload)) if empty_tuple(doc, payload) => continue,
-            Some(("Some", payload)) => payload,
-            _ => id,
-        };
-        arguments.insert(
-            key.clone(),
-            decode_value(doc, inner).ok_or("invalid operation argument")?,
-        );
-    }
+    let arguments = decode_arguments(doc, members).ok_or("invalid operation argument")?;
     let expected = selection
         .state_path
         .as_deref()
@@ -121,6 +234,19 @@ fn decode_step(
         },
         expected,
     })
+}
+
+fn decode_arguments(doc: &Document, members: Option<&Fields>) -> Option<BTreeMap<String, Value>> {
+    let mut arguments = BTreeMap::new();
+    for (key, &id) in members.into_iter().flatten() {
+        let inner = match tagged(doc, id) {
+            Some(("None", payload)) if empty_tuple(doc, payload) => continue,
+            Some(("Some", payload)) => payload,
+            _ => id,
+        };
+        arguments.insert(key.clone(), decode_value(doc, inner)?);
+    }
+    Some(arguments)
 }
 
 fn expected_value(doc: &Document, id: NodeId, fields: &Fields, path: &[String]) -> Option<Value> {

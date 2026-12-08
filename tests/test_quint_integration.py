@@ -1,6 +1,7 @@
 import os
 from collections.abc import Generator
 from contextlib import contextmanager
+from json import loads
 from pathlib import Path
 from shutil import which
 from typing import override
@@ -214,7 +215,7 @@ def test_generated_context_exit_failure_saves_the_trace(tmp_path: Path) -> None:
 
 
 def test_generated_mismatch_can_be_replayed(tmp_path: Path) -> None:
-    config = Simulation(MODEL, max_steps=2)
+    config = Simulation(MODEL, max_steps=5)
     shared = os.environ.get("QUINT_TEST_SHARED_ARTIFACT_DIR")
     artifact_dir = tmp_path / "output" / "artifacts" if shared is None else Path(shared)
 
@@ -252,10 +253,21 @@ def test_generated_mismatch_can_be_replayed(tmp_path: Path) -> None:
     assert artifact is not None
     assert artifact.is_file()
     assert artifact.is_relative_to(artifact_dir)
+    prefix = generated.value.prefix_artifact_path
+    assert generated.value.prefix_artifact_error is None
+    assert prefix is not None
+    assert prefix != artifact
+    full_itf = loads(artifact.read_bytes())
+    prefix_itf = loads(prefix.read_bytes())
+    assert len(full_itf["states"]) > generated.value.step_index + 1
+    assert prefix_itf == {
+        **full_itf,
+        "states": full_itf["states"][: generated.value.step_index + 1],
+    }
     assert not generated.value.trace_path.exists()
     assert generated.value.seed == 42
     with pytest.raises(StateMismatchError) as saved:
-        replay(artifact, BrokenCounter, action_path=("op",), state_path=("count",))
+        replay(prefix, BrokenCounter, action_path=("op",), state_path=("count",))
     assert (saved.value.step_index, saved.value.action, saved.value.expected) == (
         generated.value.step_index,
         generated.value.action,

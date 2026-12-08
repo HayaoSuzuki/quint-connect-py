@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use pyo3::prelude::*;
-use pyo3::types::PyBool;
+use pyo3::types::{PyBool, PyBytes};
 
 use crate::cli::{Backend, Mode, Request, TestFilter};
 use crate::itf::{Action, Selection};
@@ -184,6 +184,69 @@ fn replay(
     result.map_err(|failure| error::from_replay(py, failure))
 }
 
+#[pyfunction]
+fn trace_prefix<'py>(py: Python<'py>, trace: &[u8], step: usize) -> Option<Bound<'py, PyBytes>> {
+    crate::itf::trace_prefix(trace, step).map(|bytes| PyBytes::new(py, &bytes))
+}
+
+#[pyfunction]
+fn trace_operations<'py>(
+    py: Python<'py>,
+    trace: &[u8],
+    action_path: Vec<String>,
+) -> PyResult<Option<Vec<RecordedOperation<'py>>>> {
+    let selection = Selection {
+        action_path,
+        state_path: None,
+    };
+    let Ok(steps) = crate::itf::decode_trace(trace, &selection) else {
+        return Ok(None);
+    };
+    let Some(picks) = crate::itf::recorded_picks(trace) else {
+        return Ok(None);
+    };
+    let types = Types::load(py)?;
+    steps
+        .iter()
+        .zip(&picks)
+        .map(|(step, picks)| Ok((types.action(py, &step.action)?, types.write(py, picks)?)))
+        .collect::<PyResult<_>>()
+        .map(Some)
+}
+
+type RecordedOperation<'py> = (Bound<'py, PyAny>, Bound<'py, PyAny>);
+
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "PyO3 extracts an owned sequence of retained indices"
+)]
+#[pyfunction]
+fn prepare_candidate<'py>(
+    py: Python<'py>,
+    source: &[u8],
+    candidate: &[u8],
+    retained: Vec<usize>,
+    action_path: Vec<String>,
+) -> Option<Bound<'py, PyBytes>> {
+    let selection = Selection {
+        action_path,
+        state_path: None,
+    };
+    crate::itf::prepare_candidate(source, candidate, &retained, &selection)
+        .map(|bytes| PyBytes::new(py, &bytes))
+}
+
+#[pyfunction]
+fn differing_fields(
+    expected: &Bound<'_, PyAny>,
+    actual: &Bound<'_, PyAny>,
+) -> PyResult<Vec<Vec<String>>> {
+    let types = Types::load(expected.py())?;
+    let expected = types.read(expected)?;
+    let actual = types.read(actual)?;
+    Ok(value::differing_fields(&expected, &actual))
+}
+
 #[derive(FromPyObject)]
 enum GenerationMode {
     Simulation {
@@ -291,5 +354,9 @@ fn run(
 fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(replay, module)?)?;
     module.add_function(wrap_pyfunction!(run, module)?)?;
+    module.add_function(wrap_pyfunction!(trace_prefix, module)?)?;
+    module.add_function(wrap_pyfunction!(trace_operations, module)?)?;
+    module.add_function(wrap_pyfunction!(prepare_candidate, module)?)?;
+    module.add_function(wrap_pyfunction!(differing_fields, module)?)?;
     error::register(module)
 }

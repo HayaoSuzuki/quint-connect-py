@@ -156,6 +156,8 @@ pub(super) fn mismatch_exception(
     trace_attributes(&error, py, trace, Some(mismatch.step_index))?;
     trace_failure_defaults(py, &error)?;
     let value = error.value(py);
+    value.setattr("prefix_artifact_path", py.None())?;
+    value.setattr("prefix_artifact_error", py.None())?;
     value.setattr("action", types.action(py, &mismatch.action)?)?;
     value.setattr("expected", expected)?;
     value.setattr("actual", actual)?;
@@ -344,6 +346,14 @@ fn run_exception(py: Python<'_>, result: RunError<PyErr>) -> PyResult<PyErr> {
                     }
                 };
                 value.setattr("artifact_error", PyErr::from(cause).into_value(py))?;
+            }
+        }
+    }
+    if let Some(prefix) = result.prefix_artifact {
+        match prefix {
+            Ok(path) => value.setattr("prefix_artifact_path", path.as_path())?,
+            Err(cause) => {
+                value.setattr("prefix_artifact_error", PyErr::from(cause).into_value(py))?;
             }
         }
     }

@@ -51,6 +51,8 @@ class StateMismatchError(AssertionError):
     artifact_path: Path | None
     artifact_error: OSError | None
     artifact_candidate: Path | None
+    prefix_artifact_path: Path | None
+    prefix_artifact_error: OSError | None
     cleanup_error: OSError | None
     cleanup_deferred: bool
     workspace: Path | None
@@ -92,3 +94,17 @@ def run(
     selection: _ReplayOptions,
     /,
 ) -> None: ...
+def trace_prefix(trace: bytes, step: int, /) -> bytes | None: ...
+def trace_operations(
+    trace: bytes, action_path: Sequence[str], /
+) -> list[tuple[Action, dict[str, QuintValue]]] | None: ...
+def prepare_candidate(
+    source: bytes,
+    candidate: bytes,
+    retained: Sequence[int],
+    action_path: Sequence[str],
+    /,
+) -> bytes | None: ...
+def differing_fields(
+    expected: QuintValue, actual: QuintValue, /
+) -> list[list[str]]: ...
