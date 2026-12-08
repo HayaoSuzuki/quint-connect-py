@@ -1,6 +1,6 @@
 [package]
 name = "quint-connect-py"
-version = "0.2.1"
+version = "0.3.0"
 description = "Replay Quint model traces against Python code"
 repository = "https://github.com/HayaoSuzuki/quint-connect-py"
 readme = "README.md"
