@@ -236,36 +236,6 @@ A state mismatch includes a unified diff in the exception message and the
 The structured attributes also work with custom comparison rules that reject
 two identically displayed values.
 
-## Upgrade from 0.1
-
-In 0.2, use `backend=Backend.RUST` in place of `backend="rust"`, and
-`backend=Backend.TYPESCRIPT` for the TypeScript evaluator. For code that
-branches on an exception's stage, compare it with the corresponding enum
-member, such as `DriverStage.APPLY`. Use `stage.value` to log the string.
-
-If your driver factory uses an outer `ExitStack` to close a harness, move
-that ownership into a [driver context](#write-a-driver). Pass the context
-factory as `driver_context` to `run()` or `replay()`. Each trace gets its own
-harness and closes it before the next one opens.
-
-```python
-from quint_connect import Backend, Simulation, run
-
-run(
-    Simulation("counter.qnt", n_traces=10),
-    driver_context=driver_context,
-    quint="quint",
-    backend=Backend.RUST,
-    artifact_dir="_build/quint-connect",
-    action_path=("op",),
-    state_path=("count",),
-)
-```
-
-On a driver failure during generated replay, read `DriverError.artifact_path`
-and `DriverError.seed` to reproduce the failure. The original Python exception
-is available as `__cause__`.
-
 ## Run from pytest
 
 Call `run()` or `replay()` inside a test function. The calls work with
