@@ -1,4 +1,4 @@
-// Command and output-name contract for Quint 0.34.0.
+// Command and output-name contract for Quint 0.35.0.
 module quint_cli {
   type CliOption[a] = CliDefault | CliSpecified(a)
   type CliBackend = RustBackend | TypeScriptBackend

@@ -127,7 +127,7 @@ run(
 )
 ```
 
-Quint Connect supports the Rust and TypeScript backends of Quint 0.34.0.
+Quint Connect supports the Rust and TypeScript backends of Quint 0.35.0.
 To generate traces from a named test, pass
 `NamedTest("counter.qnt", test="roundTripTest")` and set `action_path` to the
 field path where the model records the operation. `StateMismatchError` and

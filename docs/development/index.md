@@ -43,7 +43,7 @@ uv run --locked --group test pytest -q
 python3 tools/export_quint_fixtures.py --check
 ```
 
-`cargo test --lib conformance` は、Quint が生成したスキーマ v2 の各ケースを一つずつ本番の再生処理に渡す。公式 `quint-connect` の参照テストと Python の実機テストには、Quint 0.34.0 が必要となる。
+`cargo test --lib conformance` は、Quint が生成したスキーマ v2 の各ケースを一つずつ本番の再生処理に渡す。公式 `quint-connect` の参照テストと Python の実機テストには、Quint 0.35.0 が必要となる。
 
 縮小モデルのシナリオと不変条件は次のコマンドで確認できます。Hypothesis 戦略のモデルは、2 種類の seed と長さ 5 の元トレースを使い、操作の保持位置と評価結果の組み合わせ 160 通りを検査します。
 
