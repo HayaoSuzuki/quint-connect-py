@@ -13,6 +13,7 @@
 | `driver_context=` と例外 | トレースごとの開始と終了を対応させ、終了に失敗しても先に確定した失敗を優先する。[寿命モデル](../../spec/quint_driver_lifecycle.qnt) | `__exit__` と呼び出し元での不一致例外の同一性、注記、終了失敗の扱い。[Python 再生テスト](../../tests/test_replay.py) |
 | 作業先と失敗 ITF | 作業先の分離、保存先の排他確保、部分書き込み、コピー・清掃失敗時の優先順位を扱う。[ファイルシステムモデル](../../spec/quint_filesystem.qnt) · [成果物のシナリオ](../../spec/quint_artifact_directory_test.qnt) | 既存成果物の保持、失敗 ITF の再生、ワーカー間の保存先分離。[fixture](../../spec/fixtures/README.md) · [Python 結合テスト](../../tests/test_quint_integration.py) · [xdist テスト](../../tests/test_xdist.py) |
 | `shrink()` | 区間の削除順、候補の採否、棄却結果の再利用、試行上限を定める。[縮小モデル](../../spec/quint_shrink.qnt) · [縮小モデルのシナリオ](../../spec/quint_shrink_test.qnt) | 期待状態の再計算、棄却、非決定的な選択の保持、縮小した ITF のオフライン再生。[Python 縮小テスト](../../tests/test_shrink.py) |
+| `quint_connect.hypothesis.traces()` | Hypothesis が選んだ seed と操作位置から ITF の候補を作り、操作が無効な候補を棄却する。[戦略モデル](../../spec/quint_hypothesis.qnt) · [シナリオ](../../spec/quint_hypothesis_test.qnt) | seed と操作列を同じ探索で縮小し、期待状態を再計算する。[Python 縮小テスト](../../tests/test_shrink.py) |
 
 主モデルが照合 fixture にする比較方式は既定の等値比較です。比較モデルは一つのステップに絞り、観測と独自比較の結果を外部入力として扱います。比較とドライバーの終了、成果物保存の組み合わせは Python の結合テストで確認します。Python 例外の型・属性・同一性と、ログや差分の表示は [Python 再生テスト](../../tests/test_replay.py) が担当します。
 
@@ -44,9 +45,12 @@ python3 tools/export_quint_fixtures.py --check
 
 `cargo test --lib conformance` は、Quint が生成したスキーマ v2 の各ケースを一つずつ本番の再生処理に渡す。公式 `quint-connect` の参照テストと Python の実機テストには、Quint 0.34.0 が必要となる。
 
-縮小モデルのシナリオと不変条件は次のコマンドで確認できます。
+縮小モデルのシナリオと不変条件は次のコマンドで確認できます。Hypothesis 戦略のモデルは、2 種類の seed と長さ 5 の元トレースを使い、操作の保持位置と評価結果の組み合わせ 160 通りを検査します。
 
 ```sh
+quint test spec/quint_hypothesis_test.qnt --seed=42
+quint run spec/quint_hypothesis.qnt --invariant=safety --max-steps=7 --max-samples=500 --seed=42
+quint verify spec/quint_hypothesis.qnt --invariant=safety --max-steps=2
 quint test spec/quint_shrink_test.qnt --seed=42
 quint run spec/quint_shrink.qnt --invariant=safety --max-steps=45 --max-samples=250 --seed=42
 ```
