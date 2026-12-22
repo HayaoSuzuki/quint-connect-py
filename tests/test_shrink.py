@@ -69,8 +69,9 @@ def expression(action: Action, picks: dict[str, QuintValue]) -> str:
             return f"submitJob({job}, {bonus})"
         case "finish":
             return "finish"
-    msg = f"unexpected action {action}"
-    raise AssertionError(msg)
+        case _:
+            msg = f"unexpected action {action}"
+            raise AssertionError(msg)
 
 
 def wrong_choice(action: Action, picks: dict[str, QuintValue]) -> str:
